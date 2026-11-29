@@ -80,13 +80,26 @@ function detectSourceType(urlStr: string): SourceType {
 
 function decodeHtmlEntities(input: string): string {
   return input
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      try {
+        return String.fromCodePoint(parseInt(hex, 16));
+      } catch {
+        return _;
+      }
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      try {
+        return String.fromCodePoint(Number(dec));
+      } catch {
+        return _;
+      }
+    })
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&#x27;/g, "'")
-    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -168,6 +181,11 @@ async function extractThreads(url: string) {
         "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
     });
     if (res.ok) {
+      // If a /share/... URL redirected to /@handle/post/..., extract handle from final URL
+      if (!authorHandle && res.url) {
+        const redirectedMatch = new URL(res.url).pathname.match(/\/@([A-Za-z0-9._]+)/);
+        if (redirectedMatch) authorHandle = `@${redirectedMatch[1]}`;
+      }
       const html = await res.text();
       const ogTitle = extractMeta(html, "og:title");
       const ogDesc =

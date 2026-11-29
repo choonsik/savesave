@@ -10,7 +10,7 @@ const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [mode, setMode] = useState<"signin" | "signup" | "reset">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -29,7 +29,20 @@ export default function LoginPage() {
     try {
       const supabase = getSupabaseClient();
       const callbackUrl = `${window.location.origin}${basePath}/auth/callback/`;
-      if (mode === "signin") {
+      const resetUrl = `${window.location.origin}${basePath}/reset-password/`;
+      if (mode === "reset") {
+        const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+          email.trim(),
+          { redirectTo: resetUrl }
+        );
+        if (resetError) {
+          setError(resetError.message);
+          return;
+        }
+        setNotice(
+          "비밀번호 재설정 메일을 보냈습니다. 메일의 링크를 클릭해 새 비밀번호를 설정해 주세요."
+        );
+      } else if (mode === "signin") {
         const { error: signInError } = await supabase.auth.signInWithPassword({
           email: email.trim(),
           password,
@@ -192,23 +205,40 @@ export default function LoginPage() {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                비밀번호
-              </label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="6자 이상 입력"
-                  className="w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 py-2 text-sm text-[#111827] placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-                />
+            {mode !== "reset" && (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-medium text-slate-600">
+                    비밀번호
+                  </label>
+                  {mode === "signin" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode("reset");
+                        setError(null);
+                        setNotice(null);
+                      }}
+                      className="text-[11px] text-blue-600 hover:underline"
+                    >
+                      비밀번호를 잊으셨나요?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="6자 이상 입력"
+                    className="w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 py-2 text-sm text-[#111827] placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             <button
               type="submit"
@@ -216,8 +246,26 @@ export default function LoginPage() {
               className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563EB] py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              {mode === "signin" ? "이메일로 로그인" : "계정 만들기"}
+              {mode === "signin"
+                ? "이메일로 로그인"
+                : mode === "signup"
+                  ? "계정 만들기"
+                  : "재설정 메일 보내기"}
             </button>
+
+            {mode === "reset" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("signin");
+                  setError(null);
+                  setNotice(null);
+                }}
+                className="w-full text-center text-xs text-slate-500 hover:text-slate-800"
+              >
+                로그인으로 돌아가기
+              </button>
+            )}
           </form>
 
           <div className="relative">

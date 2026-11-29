@@ -12,6 +12,7 @@ import {
   Inbox,
   X,
   LogOut,
+  KeyRound,
 } from "lucide-react";
 import type { CollectionItem, TagItem } from "@/lib/types";
 
@@ -38,6 +39,7 @@ interface SidebarProps {
   onCreateCollection: (name: string, color: string) => Promise<void>;
   onDeleteCollection: (id: string) => Promise<void>;
   userEmail?: string | null;
+  onOpenChangePassword?: () => void;
   onSignOut?: () => Promise<void>;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
@@ -62,6 +64,7 @@ export function Sidebar({
   onCreateCollection,
   onDeleteCollection,
   userEmail,
+  onOpenChangePassword,
   onSignOut,
   mobileOpen = false,
   onCloseMobile,
@@ -359,9 +362,9 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Footer: User account & Sign out */}
-      <div className="border-t border-[#E4E7EC] px-3.5 py-3 flex items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
+      {/* Footer: User account, Change password & Sign out */}
+      <div className="border-t border-[#E4E7EC] px-3.5 py-3 space-y-2">
+        <div className="min-w-0">
           <div className="truncate text-xs font-medium text-slate-700">
             {userEmail || "Supabase 연동"}
           </div>
@@ -369,18 +372,33 @@ export function Sidebar({
             / 단축키로 빠른 검색
           </div>
         </div>
-        {onSignOut && (
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors shrink-0"
-            title="로그아웃"
-            aria-label="로그아웃"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            로그아웃
-          </button>
-        )}
+        <div className="flex items-center gap-1.5">
+          {onOpenChangePassword && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenChangePassword();
+                onCloseMobile?.();
+              }}
+              className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+              title="비밀번호 변경"
+            >
+              <KeyRound className="h-3 w-3" />
+              암호 변경
+            </button>
+          )}
+          {onSignOut && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+              title="로그아웃"
+            >
+              <LogOut className="h-3 w-3" />
+              로그아웃
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -31,6 +31,7 @@ import { Sidebar, type NavFilter } from "./Sidebar";
 import { QuickSaveBar } from "./QuickSaveBar";
 import { BookmarkCard } from "./BookmarkCard";
 import { BookmarkDetailDrawer } from "./BookmarkDetailDrawer";
+import { ChangePasswordModal } from "./ChangePasswordModal";
 
 const SOURCE_FILTERS: { value: "ALL" | SourceType; label: string }[] = [
   { value: "ALL", label: "모든 출처" },
@@ -66,6 +67,7 @@ export function ArchiveWorkspace() {
     useState<BookmarkItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [changePwOpen, setChangePwOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -313,6 +315,7 @@ export function ArchiveWorkspace() {
         onCreateCollection={handleCreateCollection}
         onDeleteCollection={handleDeleteCollection}
         userEmail={userEmail}
+        onOpenChangePassword={() => setChangePwOpen(true)}
         onSignOut={handleSignOut}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -533,6 +536,13 @@ export function ArchiveWorkspace() {
         onUpdate={handleUpdateBookmark}
         onDelete={handleDeleteBookmark}
         onNotify={showToast}
+      />
+
+      {/* Change Password Modal */}
+      <ChangePasswordModal
+        open={changePwOpen}
+        onClose={() => setChangePwOpen(false)}
+        onSuccess={() => showToast("비밀번호를 변경했습니다.")}
       />
 
       {/* Toast */}

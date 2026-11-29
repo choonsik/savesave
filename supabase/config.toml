@@ -4,7 +4,9 @@ project_id = "savesave"
 site_url = "https://choonsik.github.io/savesave/"
 additional_redirect_urls = [
   "https://choonsik.github.io/savesave/auth/callback/",
+  "https://choonsik.github.io/savesave/reset-password/",
   "http://localhost:3000/auth/callback/",
+  "http://localhost:3000/reset-password/",
 ]
 
 [functions.extract-url]
