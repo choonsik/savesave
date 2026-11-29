@@ -1,4 +1,11 @@
 project_id = "savesave"
 
+[auth]
+site_url = "https://choonsik.github.io/savesave/"
+additional_redirect_urls = [
+  "https://choonsik.github.io/savesave/auth/callback/",
+  "http://localhost:3000/auth/callback/",
+]
+
 [functions.extract-url]
 verify_jwt = true
