@@ -160,9 +160,13 @@ function truncateTitle(text: string, max = 90): string {
   return single.length <= max ? single : `${single.slice(0, max - 1).trimEnd()}…`;
 }
 
-async function fetchWithTimeout(url: string, headers: Record<string, string> = {}) {
+async function fetchWithTimeout(
+  url: string,
+  headers: Record<string, string> = {},
+  timeoutMs = 5000
+) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, {
       signal: controller.signal,
@@ -180,7 +184,34 @@ async function fetchWithTimeout(url: string, headers: Record<string, string> = {
   }
 }
 
-async function extractThreads(url: string) {
+async function readHtmlHead(res: Response, maxBytes = 65536): Promise<string> {
+  if (!res.body) {
+    return await res.text();
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let html = "";
+  let totalBytes = 0;
+
+  try {
+    while (totalBytes < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done || !value) break;
+      totalBytes += value.byteLength;
+      html += decoder.decode(value, { stream: true });
+      if (/<\/head>/i.test(html)) {
+        break;
+      }
+    }
+    html += decoder.decode();
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+
+  return html;
+}
+
+async function extractThreads(url: string, timeoutMs: number) {
   const handleMatch = new URL(url).pathname.match(/\/@([A-Za-z0-9._]+)/);
   let authorHandle = handleMatch ? `@${handleMatch[1]}` : null;
   let authorName: string | null = null;
@@ -191,17 +222,21 @@ async function extractThreads(url: string) {
   let extractionWarning: string | null = null;
 
   try {
-    const res = await fetchWithTimeout(url, {
-      "User-Agent":
-        "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
-    });
+    const res = await fetchWithTimeout(
+      url,
+      {
+        "User-Agent":
+          "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+      },
+      timeoutMs
+    );
     if (res.ok) {
       // If a /share/... URL redirected to /@handle/post/..., extract handle from final URL
       if (!authorHandle && res.url) {
         const redirectedMatch = new URL(res.url).pathname.match(/\/@([A-Za-z0-9._]+)/);
         if (redirectedMatch) authorHandle = `@${redirectedMatch[1]}`;
       }
-      const html = await res.text();
+      const html = await readHtmlHead(res, 98304);
       const ogTitle = extractMeta(html, "og:title");
       const ogDesc =
         extractMeta(html, "og:description") || extractMeta(html, "description");
@@ -254,7 +289,7 @@ async function extractThreads(url: string) {
   };
 }
 
-async function extractTwitter(url: string) {
+async function extractTwitter(url: string, timeoutMs: number) {
   const segments = new URL(url).pathname.split("/").filter(Boolean);
   let authorHandle =
     segments.length >= 1 && !["i", "home", "explore", "search"].includes(segments[0])
@@ -270,7 +305,11 @@ async function extractTwitter(url: string) {
     const oembedUrl = `https://publish.twitter.com/oembed?url=${encodeURIComponent(
       url
     )}&omit_script=true&dnt=true`;
-    const res = await fetchWithTimeout(oembedUrl, { Accept: "application/json" });
+    const res = await fetchWithTimeout(
+      oembedUrl,
+      { Accept: "application/json" },
+      timeoutMs
+    );
     if (res.ok) {
       const data = await res.json();
       if (data.author_name) authorName = String(data.author_name).trim();
@@ -311,7 +350,7 @@ async function extractTwitter(url: string) {
   };
 }
 
-async function extractWeb(url: string, sourceType: SourceType) {
+async function extractWeb(url: string, sourceType: SourceType, timeoutMs: number) {
   const parsed = new URL(url);
   const hostname = parsed.hostname.replace(/^www\./, "");
   let title = hostname;
@@ -324,9 +363,9 @@ async function extractWeb(url: string, sourceType: SourceType) {
   let extractionWarning: string | null = null;
 
   try {
-    const res = await fetchWithTimeout(url);
+    const res = await fetchWithTimeout(url, {}, timeoutMs);
     if (res.ok) {
-      const html = await res.text();
+      const html = await readHtmlHead(res, 65536);
       const ogTitle =
         extractMeta(html, "og:title") ||
         extractMeta(html, "twitter:title") ||
@@ -384,7 +423,7 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { url: rawUrl } = await req.json();
+    const { url: rawUrl, timeoutMs: rawTimeoutMs } = await req.json();
     if (!rawUrl || typeof rawUrl !== "string") {
       return new Response(
         JSON.stringify({ error: "추출할 URL을 입력해 주세요." }),
@@ -395,15 +434,20 @@ Deno.serve(async (req) => {
       );
     }
 
+    const timeoutMs =
+      typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs)
+        ? Math.min(Math.max(Math.round(rawTimeoutMs), 1500), 7000)
+        : 5000;
+
     const url = normalizeUrl(rawUrl);
     const sourceType = detectSourceType(url);
 
     const metadata =
       sourceType === "THREADS"
-        ? await extractThreads(url)
+        ? await extractThreads(url, timeoutMs)
         : sourceType === "X"
-          ? await extractTwitter(url)
-          : await extractWeb(url, sourceType);
+          ? await extractTwitter(url, timeoutMs)
+          : await extractWeb(url, sourceType, timeoutMs);
 
     return new Response(JSON.stringify(metadata), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },

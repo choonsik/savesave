@@ -109,7 +109,10 @@ const BOOKMARK_SELECT = `
   bookmark_tags ( tag:tags ( id, name ) )
 `;
 
-function fallbackParseUrl(rawUrl: string): ExtractedMetadata {
+export function parseUrlFallback(
+  rawUrl: string,
+  includeWarning = true
+): ExtractedMetadata {
   const trimmed = rawUrl.trim();
   const withProtocol = /^https?:\/\//i.test(trimmed)
     ? trimmed
@@ -163,31 +166,44 @@ function fallbackParseUrl(rawUrl: string): ExtractedMetadata {
     authorName: null,
     authorHandle,
     authorAvatar: null,
-    extractionWarning:
-      "Edge Function(extract-url)이 배포되지 않았거나 응답하지 않아 기본 URL 정보만 불러왔습니다. 제목과 본문을 직접 편집해 저장할 수 있습니다.",
+    extractionWarning: includeWarning
+      ? "Edge Function(extract-url)이 배포되지 않았거나 응답하지 않아 기본 URL 정보만 불러왔습니다. 제목과 본문을 직접 편집해 저장할 수 있습니다."
+      : null,
   };
 }
 
-export async function extractUrlMetadata(rawUrl: string): Promise<ExtractedMetadata> {
+export async function extractUrlMetadata(
+  rawUrl: string,
+  options?: { timeoutMs?: number }
+): Promise<ExtractedMetadata> {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
     throw new Error("URL을 입력해 주세요.");
   }
 
   // Validate URL syntax upfront
-  const normalizedCheck = fallbackParseUrl(trimmed);
+  const normalizedCheck = parseUrlFallback(trimmed, true);
 
   try {
     const supabase = getSupabaseClient();
-    const { data, error } = await supabase.functions.invoke<ExtractedMetadata>(
+    const invokePromise = supabase.functions.invoke<ExtractedMetadata>(
       "extract-url",
       {
-        body: { url: normalizedCheck.url },
+        body: {
+          url: normalizedCheck.url,
+          ...(options?.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+        },
       }
     );
 
-    if (!error && data && data.url) {
-      return data;
+    const clientTimeoutMs = (options?.timeoutMs ?? 7000) + 3000;
+    const timeoutPromise = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), clientTimeoutMs);
+    });
+
+    const result = await Promise.race([invokePromise, timeoutPromise]);
+    if (result && !result.error && result.data && result.data.url) {
+      return result.data;
     }
   } catch {
     // Fall back gracefully to client-side URL parsing
@@ -597,18 +613,189 @@ export function canonicalizeUrlForDedup(rawUrl: string): string {
   }
 }
 
-export async function listExistingBookmarkUrlMap(): Promise<Map<string, string>> {
+export async function getAuthenticatedUserId(): Promise<string> {
   const supabase = getSupabaseClient();
-  const { data, error } = await supabase
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("로그인이 필요합니다.");
+  return user.id;
+}
+
+export async function ensureTagsMap(
+  userId: string,
+  tagNames: string[],
+  existingMap?: Map<string, string>
+): Promise<Map<string, string>> {
+  const result = existingMap ?? new Map<string, string>();
+  const cleanNames = Array.from(
+    new Set(
+      tagNames
+        .map((t) => t.trim().replace(/^#/, ""))
+        .filter((t) => t.length > 0 && !result.has(t))
+    )
+  );
+
+  if (cleanNames.length === 0) return result;
+
+  const supabase = getSupabaseClient();
+  const { error: upsertErr } = await supabase.from("tags").upsert(
+    cleanNames.map((name) => ({ user_id: userId, name })),
+    { onConflict: "user_id,name" }
+  );
+  if (upsertErr) throw new Error(upsertErr.message);
+
+  const { data: tagRows, error: fetchErr } = await supabase
+    .from("tags")
+    .select("id, name")
+    .in("name", cleanNames);
+  if (fetchErr) throw new Error(fetchErr.message);
+
+  for (const row of tagRows ?? []) {
+    result.set(row.name, row.id);
+  }
+  return result;
+}
+
+export async function bulkCreateBookmarks(
+  items: CreateBookmarkInput[],
+  options: { userId: string; tagIdMap: Map<string, string> }
+): Promise<{ id: string; url: string }[]> {
+  if (items.length === 0) return [];
+
+  const supabase = getSupabaseClient();
+  const rows = items.map((input) => ({
+    user_id: options.userId,
+    url: input.url,
+    title: input.title.trim() || input.url,
+    description: input.description ?? null,
+    archived_content: input.archivedContent?.trim() || null,
+    thumbnail_url: input.thumbnailUrl ?? null,
+    favicon_url: input.faviconUrl ?? null,
+    site_name: input.siteName ?? null,
+    source_type: input.sourceType,
+    author_name: input.authorName ?? null,
+    author_handle: input.authorHandle ?? null,
+    author_avatar: input.authorAvatar ?? null,
+    memo: input.memo?.trim() || null,
+    is_favorite: Boolean(input.isFavorite),
+    collection_id: input.collectionId || null,
+  }));
+
+  const { data: inserted, error } = await supabase
     .from("bookmarks")
+    .insert(rows)
     .select("id, url");
 
-  if (error) throw new Error(error.message);
-
-  const map = new Map<string, string>();
-  for (const row of data ?? []) {
-    map.set(canonicalizeUrlForDedup(row.url), row.id);
+  if (error || !inserted) {
+    throw new Error(error?.message || "북마크 일괄 저장에 실패했습니다.");
   }
+
+  // Gather any tags not yet cached in tagIdMap
+  const allTagNames: string[] = [];
+  for (const item of items) {
+    if (item.tags && item.tags.length > 0) {
+      allTagNames.push(...item.tags);
+    }
+  }
+  if (allTagNames.length > 0) {
+    await ensureTagsMap(options.userId, allTagNames, options.tagIdMap);
+  }
+
+  // Bulk link bookmark_tags in a single query
+  const tagLinks: { bookmark_id: string; tag_id: string }[] = [];
+  const seenPairs = new Set<string>();
+  inserted.forEach((row, idx) => {
+    const itemTags = items[idx]?.tags;
+    if (!itemTags || itemTags.length === 0) return;
+    for (const rawTag of itemTags) {
+      const clean = rawTag.trim().replace(/^#/, "");
+      const tagId = options.tagIdMap.get(clean);
+      if (tagId) {
+        const pairKey = `${row.id}:${tagId}`;
+        if (!seenPairs.has(pairKey)) {
+          seenPairs.add(pairKey);
+          tagLinks.push({ bookmark_id: row.id, tag_id: tagId });
+        }
+      }
+    }
+  });
+
+  if (tagLinks.length > 0) {
+    const { error: linkErr } = await supabase
+      .from("bookmark_tags")
+      .upsert(tagLinks, { onConflict: "bookmark_id,tag_id", ignoreDuplicates: true });
+    if (linkErr) throw new Error(linkErr.message);
+  }
+
+  return inserted;
+}
+
+export async function refreshBookmarkMetadata(
+  id: string,
+  patch: {
+    title: string;
+    description?: string | null;
+    archivedContent?: string | null;
+    authorName?: string | null;
+    authorHandle?: string | null;
+    thumbnailUrl?: string | null;
+  }
+): Promise<void> {
+  const supabase = getSupabaseClient();
+  const updateData: Record<string, unknown> = {};
+
+  if (patch.title.trim()) {
+    updateData.title = patch.title.trim();
+  }
+  if (patch.description !== undefined) {
+    updateData.description = patch.description?.trim() || null;
+  }
+  if (patch.archivedContent !== undefined) {
+    updateData.archived_content = patch.archivedContent?.trim() || null;
+  }
+  if (patch.authorName !== undefined) {
+    updateData.author_name = patch.authorName?.trim() || null;
+  }
+  if (patch.authorHandle !== undefined) {
+    updateData.author_handle = patch.authorHandle?.trim() || null;
+  }
+  if (patch.thumbnailUrl !== undefined && patch.thumbnailUrl) {
+    updateData.thumbnail_url = patch.thumbnailUrl;
+  }
+
+  if (Object.keys(updateData).length === 0) return;
+
+  const { error } = await supabase
+    .from("bookmarks")
+    .update(updateData)
+    .eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
+export async function listExistingBookmarkUrlMap(): Promise<Map<string, string>> {
+  const supabase = getSupabaseClient();
+  const map = new Map<string, string>();
+  const pageSize = 1000;
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from("bookmarks")
+      .select("id, url")
+      .range(from, from + pageSize - 1);
+
+    if (error) throw new Error(error.message);
+
+    const rows = data ?? [];
+    for (const row of rows) {
+      map.set(canonicalizeUrlForDedup(row.url), row.id);
+    }
+
+    if (rows.length < pageSize) break;
+    from += pageSize;
+  }
+
   return map;
 }
 

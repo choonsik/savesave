@@ -11,15 +11,25 @@ import {
   AlertCircle,
   Folder,
   Tag,
+  Zap,
 } from "lucide-react";
 import type { CollectionItem } from "@/lib/types";
 import {
+  bulkCreateBookmarks,
   canonicalizeUrlForDedup,
-  createBookmark,
+  ensureTagsMap,
   extractUrlMetadata,
+  getAuthenticatedUserId,
   listExistingBookmarkUrlMap,
-  updateBookmark,
+  parseUrlFallback,
+  refreshBookmarkMetadata,
+  type CreateBookmarkInput,
 } from "@/lib/api";
+
+const EXTRACT_CONCURRENCY = 8;
+const DB_BATCH_SIZE = 10;
+const FAST_MODE_BATCH_SIZE = 50;
+const EXTRACT_TIMEOUT_MS = 4500;
 
 interface BulkImportModalProps {
   open: boolean;
@@ -91,6 +101,7 @@ export function BulkImportModal({
   const [parseError, setParseError] = useState<string | null>(null);
 
   const [duplicateMode, setDuplicateMode] = useState<DuplicateMode>("skip");
+  const [fastMode, setFastMode] = useState(false);
   const [collectionId, setCollectionId] = useState<string>(
     defaultCollectionId || ""
   );
@@ -104,6 +115,7 @@ export function BulkImportModal({
     refreshed: 0,
     skipped: 0,
     failed: 0,
+    ratePerSec: 0,
   });
   const [finished, setFinished] = useState(false);
   const cancelRef = useRef(false);
@@ -128,6 +140,7 @@ export function BulkImportModal({
       refreshed: 0,
       skipped: 0,
       failed: 0,
+      ratePerSec: 0,
     });
     onClose();
   };
@@ -182,9 +195,15 @@ export function BulkImportModal({
       )
     );
 
+    let userId: string;
     let existingMap: Map<string, string>;
+    let tagIdMap: Map<string, string>;
     try {
-      existingMap = await listExistingBookmarkUrlMap();
+      [userId, existingMap] = await Promise.all([
+        getAuthenticatedUserId(),
+        listExistingBookmarkUrlMap(),
+      ]);
+      tagIdMap = await ensureTagsMap(userId, [...commonTags, "Threads", "X"]);
     } catch (err) {
       setParseError(
         err instanceof Error
@@ -200,71 +219,230 @@ export function BulkImportModal({
     let refreshed = 0;
     let skipped = 0;
     let failed = 0;
+    let processed = 0;
+    const startedAt = Date.now();
 
-    setProgress({ current: 0, total, added, refreshed, skipped, failed });
-
-    for (let i = 0; i < total; i++) {
-      if (cancelRef.current) break;
-
-      const targetUrl = detectedUrls[i];
-      const canonicalKey = canonicalizeUrlForDedup(targetUrl);
-      const existingId = existingMap.get(canonicalKey);
-
-      try {
-        if (existingId && duplicateMode === "skip") {
-          skipped += 1;
-        } else {
-          const meta = await extractUrlMetadata(targetUrl);
-          const autoTags =
-            meta.sourceType === "THREADS"
-              ? ["Threads"]
-              : meta.sourceType === "X"
-                ? ["X"]
-                : [];
-          const mergedTags = Array.from(new Set([...autoTags, ...commonTags]));
-
-          if (existingId && duplicateMode === "refresh") {
-            // Preserve user's memo, favorite, read status, collection, and tags
-            await updateBookmark(existingId, {
-              title: meta.title,
-              description: meta.description,
-              archivedContent: meta.archivedContent,
-              authorName: meta.authorName,
-              authorHandle: meta.authorHandle,
-            });
-            refreshed += 1;
-          } else {
-            const created = await createBookmark({
-              url: meta.url,
-              title: meta.title,
-              description: meta.description,
-              archivedContent: meta.archivedContent,
-              thumbnailUrl: meta.thumbnailUrl,
-              faviconUrl: meta.faviconUrl,
-              siteName: meta.siteName,
-              sourceType: meta.sourceType,
-              authorName: meta.authorName,
-              authorHandle: meta.authorHandle,
-              authorAvatar: meta.authorAvatar,
-              collectionId: collectionId || null,
-              tags: mergedTags,
-            });
-            existingMap.set(canonicalKey, created.id);
-            added += 1;
-          }
-        }
-      } catch {
-        failed += 1;
-      }
-
+    const updateProgress = () => {
+      const elapsedSec = Math.max((Date.now() - startedAt) / 1000, 0.1);
+      const workDone = Math.max(processed - skipped, 0);
       setProgress({
-        current: i + 1,
+        current: processed,
         total,
         added,
         refreshed,
         skipped,
         failed,
+        ratePerSec: Number((workDone / elapsedSec).toFixed(1)),
       });
+    };
+
+    // Pre-filter duplicates when duplicateMode === "skip"
+    interface ImportTask {
+      url: string;
+      canonicalKey: string;
+      existingId?: string;
+    }
+    const tasks: ImportTask[] = [];
+    for (const targetUrl of detectedUrls) {
+      const canonicalKey = canonicalizeUrlForDedup(targetUrl);
+      const existingId = existingMap.get(canonicalKey);
+      if (existingId && duplicateMode === "skip") {
+        skipped += 1;
+        processed += 1;
+      } else {
+        tasks.push({ url: targetUrl, canonicalKey, existingId });
+      }
+    }
+
+    updateProgress();
+
+    const useFastMode = fastMode && duplicateMode === "skip";
+
+    if (useFastMode) {
+      // Fast mode: skip remote metadata fetch and batch-insert directly
+      for (let i = 0; i < tasks.length; i += FAST_MODE_BATCH_SIZE) {
+        if (cancelRef.current) break;
+        const chunk = tasks.slice(i, i + FAST_MODE_BATCH_SIZE);
+        const batchInputs: { task: ImportTask; input: CreateBookmarkInput }[] = [];
+
+        for (const task of chunk) {
+          try {
+            const meta = parseUrlFallback(task.url, false);
+            const autoTags =
+              meta.sourceType === "THREADS"
+                ? ["Threads"]
+                : meta.sourceType === "X"
+                  ? ["X"]
+                  : [];
+            const mergedTags = Array.from(new Set([...autoTags, ...commonTags]));
+            batchInputs.push({
+              task,
+              input: {
+                url: meta.url,
+                title: meta.title,
+                description: meta.description,
+                archivedContent: meta.archivedContent,
+                thumbnailUrl: meta.thumbnailUrl,
+                faviconUrl: meta.faviconUrl,
+                siteName: meta.siteName,
+                sourceType: meta.sourceType,
+                authorName: meta.authorName,
+                authorHandle: meta.authorHandle,
+                authorAvatar: meta.authorAvatar,
+                collectionId: collectionId || null,
+                tags: mergedTags,
+              },
+            });
+          } catch {
+            failed += 1;
+            processed += 1;
+          }
+        }
+
+        if (batchInputs.length > 0) {
+          try {
+            const inserted = await bulkCreateBookmarks(
+              batchInputs.map((b) => b.input),
+              { userId, tagIdMap }
+            );
+            inserted.forEach((row, idx) => {
+              const t = batchInputs[idx]?.task;
+              if (t) existingMap.set(t.canonicalKey, row.id);
+            });
+            added += inserted.length;
+            processed += batchInputs.length;
+          } catch {
+            failed += batchInputs.length;
+            processed += batchInputs.length;
+          }
+        }
+
+        updateProgress();
+      }
+    } else {
+      // Standard mode: parallel metadata extraction + batched DB inserts
+      interface PendingInsert {
+        canonicalKey: string;
+        input: CreateBookmarkInput;
+      }
+      let pendingInserts: PendingInsert[] = [];
+      let flushChain: Promise<void> = Promise.resolve();
+
+      const flushPendingInserts = (force = false) => {
+        if (!force && pendingInserts.length < DB_BATCH_SIZE) return flushChain;
+        if (pendingInserts.length === 0) return flushChain;
+
+        const batch = pendingInserts;
+        pendingInserts = [];
+
+        flushChain = flushChain.then(async () => {
+          try {
+            const inserted = await bulkCreateBookmarks(
+              batch.map((b) => b.input),
+              { userId, tagIdMap }
+            );
+            inserted.forEach((row, idx) => {
+              const item = batch[idx];
+              if (item) existingMap.set(item.canonicalKey, row.id);
+            });
+            added += inserted.length;
+          } catch {
+            // Fallback to individual inserts so one bad row doesn't drop the whole batch
+            for (const item of batch) {
+              try {
+                const inserted = await bulkCreateBookmarks([item.input], {
+                  userId,
+                  tagIdMap,
+                });
+                if (inserted[0]) {
+                  existingMap.set(item.canonicalKey, inserted[0].id);
+                  added += 1;
+                } else {
+                  failed += 1;
+                }
+              } catch {
+                failed += 1;
+              }
+            }
+          }
+          processed += batch.length;
+          updateProgress();
+        });
+
+        return flushChain;
+      };
+
+      let cursor = 0;
+      const workerCount = Math.min(EXTRACT_CONCURRENCY, tasks.length);
+
+      const workers = Array.from({ length: workerCount }, async () => {
+        while (true) {
+          if (cancelRef.current) break;
+          const idx = cursor;
+          cursor += 1;
+          if (idx >= tasks.length) break;
+
+          const task = tasks[idx];
+          try {
+            const meta = await extractUrlMetadata(task.url, {
+              timeoutMs: EXTRACT_TIMEOUT_MS,
+            });
+            if (cancelRef.current) break;
+
+            const autoTags =
+              meta.sourceType === "THREADS"
+                ? ["Threads"]
+                : meta.sourceType === "X"
+                  ? ["X"]
+                  : [];
+            const mergedTags = Array.from(new Set([...autoTags, ...commonTags]));
+
+            if (task.existingId && duplicateMode === "refresh") {
+              await refreshBookmarkMetadata(task.existingId, {
+                title: meta.title,
+                description: meta.description,
+                archivedContent: meta.archivedContent,
+                authorName: meta.authorName,
+                authorHandle: meta.authorHandle,
+                thumbnailUrl: meta.thumbnailUrl,
+              });
+              refreshed += 1;
+              processed += 1;
+              updateProgress();
+            } else {
+              pendingInserts.push({
+                canonicalKey: task.canonicalKey,
+                input: {
+                  url: meta.url,
+                  title: meta.title,
+                  description: meta.description,
+                  archivedContent: meta.archivedContent,
+                  thumbnailUrl: meta.thumbnailUrl,
+                  faviconUrl: meta.faviconUrl,
+                  siteName: meta.siteName,
+                  sourceType: meta.sourceType,
+                  authorName: meta.authorName,
+                  authorHandle: meta.authorHandle,
+                  authorAvatar: meta.authorAvatar,
+                  collectionId: collectionId || null,
+                  tags: mergedTags,
+                },
+              });
+
+              if (pendingInserts.length >= DB_BATCH_SIZE) {
+                void flushPendingInserts(false);
+              }
+            }
+          } catch {
+            failed += 1;
+            processed += 1;
+            updateProgress();
+          }
+        }
+      });
+
+      await Promise.all(workers);
+      await flushPendingInserts(true);
     }
 
     setRunning(false);
@@ -428,6 +606,26 @@ export function BulkImportModal({
               </div>
             </button>
           </div>
+          {duplicateMode === "skip" && (
+            <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={fastMode}
+                onChange={(e) => setFastMode(e.target.checked)}
+                disabled={running}
+                className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span className="text-[11px] leading-snug text-slate-600">
+                <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
+                  <Zap className="h-3 w-3 text-amber-500" />
+                  메타데이터 추출 생략 (초고속 저장)
+                </span>
+                <span className="block text-slate-500">
+                  수백 건을 몇 초 안에 먼저 저장합니다. 본문·제목은 나중에 &apos;메타데이터만 갱신&apos;으로 채울 수 있습니다.
+                </span>
+              </span>
+            </label>
+          )}
         </div>
 
         {/* Common Collection & Tags */}
@@ -486,6 +684,9 @@ export function BulkImportModal({
                 )}
               </span>
               <span className="text-[11px] text-slate-500 tabular-nums">
+                {running && progress.ratePerSec > 0
+                  ? `${progress.ratePerSec}건/초 · `
+                  : ""}
                 {progress.total > 0
                   ? `${Math.round((progress.current / progress.total) * 100)}%`
                   : "0%"}
