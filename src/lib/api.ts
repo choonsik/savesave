@@ -551,6 +551,67 @@ export async function deleteCollection(id: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+const TRACKING_PARAMS = new Set([
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_term",
+  "utm_content",
+  "xmt",
+  "slof",
+  "igshid",
+  "fbclid",
+  "gclid",
+  "ref",
+  "s",
+  "t",
+]);
+
+export function canonicalizeUrlForDedup(rawUrl: string): string {
+  try {
+    const trimmed = rawUrl.trim();
+    const withProtocol = /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : `https://${trimmed}`;
+    const parsed = new URL(withProtocol);
+
+    let host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (host === "threads.net") host = "threads.com";
+    if (host === "twitter.com" || host === "mobile.twitter.com" || host === "mobile.x.com") {
+      host = "x.com";
+    }
+
+    const cleanParams = new URLSearchParams();
+    parsed.searchParams.forEach((value, key) => {
+      if (!TRACKING_PARAMS.has(key.toLowerCase())) {
+        cleanParams.append(key, value);
+      }
+    });
+    cleanParams.sort();
+
+    const pathname = parsed.pathname.replace(/\/+$/, "") || "/";
+    const query = cleanParams.toString();
+    return `${host}${pathname}${query ? `?${query}` : ""}`;
+  } catch {
+    return rawUrl.trim().toLowerCase();
+  }
+}
+
+export async function listExistingBookmarkUrlMap(): Promise<Map<string, string>> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from("bookmarks")
+    .select("id, url");
+
+  if (error) throw new Error(error.message);
+
+  const map = new Map<string, string>();
+  for (const row of data ?? []) {
+    map.set(canonicalizeUrlForDedup(row.url), row.id);
+  }
+  return map;
+}
+
 export async function listTags(): Promise<TagItem[]> {
   const supabase = getSupabaseClient();
   const { data, error } = await supabase

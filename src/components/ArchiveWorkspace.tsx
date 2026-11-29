@@ -20,6 +20,7 @@ import {
   X,
   Bookmark as BookmarkIcon,
   SlidersHorizontal,
+  Upload,
 } from "lucide-react";
 import type {
   BookmarkItem,
@@ -32,6 +33,7 @@ import { QuickSaveBar } from "./QuickSaveBar";
 import { BookmarkCard } from "./BookmarkCard";
 import { BookmarkDetailDrawer } from "./BookmarkDetailDrawer";
 import { ChangePasswordModal } from "./ChangePasswordModal";
+import { BulkImportModal } from "./BulkImportModal";
 
 const SOURCE_FILTERS: { value: "ALL" | SourceType; label: string }[] = [
   { value: "ALL", label: "모든 출처" },
@@ -68,6 +70,7 @@ export function ArchiveWorkspace() {
   const [loading, setLoading] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [changePwOpen, setChangePwOpen] = useState(false);
+  const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -345,27 +348,38 @@ export function ArchiveWorkspace() {
                 </span>
               </div>
 
-              {/* Search input */}
-              <div className="relative w-full max-w-xs sm:max-w-sm">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="제목, 본문, 메모, @작성자 검색..."
-                  className="w-full rounded-lg border border-[#E4E7EC] bg-white pl-9 pr-8 py-2 text-xs sm:text-sm text-[#111827] placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-600"
-                    aria-label="검색어 지우기"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
+              {/* Search input + Bulk Import button */}
+              <div className="flex items-center gap-2 w-full max-w-md justify-end">
+                <div className="relative flex-1 max-w-xs sm:max-w-sm">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="제목, 본문, 메모, @작성자 검색..."
+                    className="w-full rounded-lg border border-[#E4E7EC] bg-white pl-9 pr-8 py-2 text-xs sm:text-sm text-[#111827] placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-600"
+                      aria-label="검색어 지우기"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBulkImportOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E7EC] bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors shrink-0"
+                  title="여러 URL 또는 Threads JSON 일괄 가져오기"
+                >
+                  <Upload className="h-3.5 w-3.5 text-slate-500" />
+                  <span className="hidden sm:inline">일괄 가져오기</span>
+                </button>
               </div>
             </div>
 
@@ -536,6 +550,15 @@ export function ArchiveWorkspace() {
         onUpdate={handleUpdateBookmark}
         onDelete={handleDeleteBookmark}
         onNotify={showToast}
+      />
+
+      {/* Bulk Import Modal */}
+      <BulkImportModal
+        open={bulkImportOpen}
+        collections={collections}
+        defaultCollectionId={defaultCollectionId}
+        onClose={() => setBulkImportOpen(false)}
+        onCompleted={refreshAll}
       />
 
       {/* Change Password Modal */}
