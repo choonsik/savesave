@@ -78,8 +78,9 @@ function detectSourceType(urlStr: string): SourceType {
   return "WEB";
 }
 
-function decodeHtmlEntities(input: string): string {
-  return input
+function decodeHtmlEntities(input: string, preserveNewlines = true): string {
+  const decoded = input
+    .replace(/\r\n?/g, "\n")
     .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
       try {
         return String.fromCodePoint(parseInt(hex, 16));
@@ -99,8 +100,17 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&nbsp;/g, " ")
-    .replace(/\s+/g, " ")
+    .replace(/&nbsp;/g, " ");
+
+  if (!preserveNewlines) {
+    return decoded.replace(/\s+/g, " ").trim();
+  }
+
+  return decoded
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
@@ -141,7 +151,12 @@ function resolveUrl(base: string, relative: string | null): string | null {
 }
 
 function truncateTitle(text: string, max = 90): string {
-  const single = text.replace(/\s+/g, " ").trim();
+  const firstLine =
+    text
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l.length > 0) || text;
+  const single = firstLine.replace(/\s+/g, " ").trim();
   return single.length <= max ? single : `${single.slice(0, max - 1).trimEnd()}…`;
 }
 
@@ -262,7 +277,8 @@ async function extractTwitter(url: string) {
       if (data.html) {
         const pMatch = String(data.html).match(/<p[^>]*>([\s\S]*?)<\/p>/i);
         if (pMatch?.[1]) {
-          const text = decodeHtmlEntities(pMatch[1].replace(/<[^>]+>/g, " "));
+          const withBreaks = pMatch[1].replace(/<br\s*\/?>/gi, "\n");
+          const text = decodeHtmlEntities(withBreaks.replace(/<[^>]+>/g, ""), true);
           if (text) {
             archivedContent = text;
             description = text;
