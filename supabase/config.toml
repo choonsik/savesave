@@ -1,0 +1,4 @@
+project_id = "savesave"
+
+[functions.extract-url]
+verify_jwt = true
