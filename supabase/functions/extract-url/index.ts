@@ -417,13 +417,69 @@ async function extractWeb(url: string, sourceType: SourceType, timeoutMs: number
   };
 }
 
+async function extractSingleUrl(rawUrl: string, timeoutMs: number) {
+  const url = normalizeUrl(rawUrl);
+  const sourceType = detectSourceType(url);
+
+  return sourceType === "THREADS"
+    ? await extractThreads(url, timeoutMs)
+    : sourceType === "X"
+      ? await extractTwitter(url, timeoutMs)
+      : await extractWeb(url, sourceType, timeoutMs);
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
   try {
-    const { url: rawUrl, timeoutMs: rawTimeoutMs } = await req.json();
+    const body = await req.json();
+    const rawTimeoutMs = body?.timeoutMs;
+    const timeoutMs =
+      typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs)
+        ? Math.min(Math.max(Math.round(rawTimeoutMs), 1500), 7000)
+        : 4500;
+
+    // Batch mode: { urls: string[], timeoutMs?: number }
+    if (Array.isArray(body?.urls)) {
+      const rawUrls = (body.urls as unknown[])
+        .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+        .slice(0, 25);
+
+      const results = await Promise.all(
+        rawUrls.map(async (rawUrl) => {
+          try {
+            return await extractSingleUrl(rawUrl, timeoutMs);
+          } catch (err) {
+            return {
+              url: rawUrl,
+              title: rawUrl,
+              description: null,
+              archivedContent: null,
+              thumbnailUrl: null,
+              faviconUrl: null,
+              siteName: null,
+              sourceType: "WEB" as SourceType,
+              authorName: null,
+              authorHandle: null,
+              authorAvatar: null,
+              extractionWarning:
+                err instanceof Error
+                  ? err.message
+                  : "URL 메타데이터를 추출하지 못했습니다.",
+            };
+          }
+        })
+      );
+
+      return new Response(JSON.stringify({ results }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Single URL mode (backward compatible): { url: string, timeoutMs?: number }
+    const rawUrl = body?.url;
     if (!rawUrl || typeof rawUrl !== "string") {
       return new Response(
         JSON.stringify({ error: "추출할 URL을 입력해 주세요." }),
@@ -434,20 +490,7 @@ Deno.serve(async (req) => {
       );
     }
 
-    const timeoutMs =
-      typeof rawTimeoutMs === "number" && Number.isFinite(rawTimeoutMs)
-        ? Math.min(Math.max(Math.round(rawTimeoutMs), 1500), 7000)
-        : 5000;
-
-    const url = normalizeUrl(rawUrl);
-    const sourceType = detectSourceType(url);
-
-    const metadata =
-      sourceType === "THREADS"
-        ? await extractThreads(url, timeoutMs)
-        : sourceType === "X"
-          ? await extractTwitter(url, timeoutMs)
-          : await extractWeb(url, sourceType, timeoutMs);
+    const metadata = await extractSingleUrl(rawUrl, timeoutMs);
 
     return new Response(JSON.stringify(metadata), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },

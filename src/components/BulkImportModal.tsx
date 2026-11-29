@@ -18,7 +18,7 @@ import {
   bulkCreateBookmarks,
   canonicalizeUrlForDedup,
   ensureTagsMap,
-  extractUrlMetadata,
+  extractUrlMetadataBatch,
   getAuthenticatedUserId,
   listExistingBookmarkUrlMap,
   parseUrlFallback,
@@ -26,10 +26,10 @@ import {
   type CreateBookmarkInput,
 } from "@/lib/api";
 
-const EXTRACT_CONCURRENCY = 8;
-const DB_BATCH_SIZE = 10;
+const EXTRACT_BATCH_SIZE = 15;
+const EXTRACT_BATCH_CONCURRENCY = 2;
 const FAST_MODE_BATCH_SIZE = 50;
-const EXTRACT_TIMEOUT_MS = 4500;
+const EXTRACT_TIMEOUT_MS = 4000;
 
 interface BulkImportModalProps {
   open: boolean;
@@ -320,98 +320,53 @@ export function BulkImportModal({
         updateProgress();
       }
     } else {
-      // Standard mode: parallel metadata extraction + batched DB inserts
-      interface PendingInsert {
-        canonicalKey: string;
-        input: CreateBookmarkInput;
+      // Standard mode: server-side batched metadata extraction + batched DB inserts
+      const batches: ImportTask[][] = [];
+      for (let i = 0; i < tasks.length; i += EXTRACT_BATCH_SIZE) {
+        batches.push(tasks.slice(i, i + EXTRACT_BATCH_SIZE));
       }
-      let pendingInserts: PendingInsert[] = [];
-      let flushChain: Promise<void> = Promise.resolve();
 
-      const flushPendingInserts = (force = false) => {
-        if (!force && pendingInserts.length < DB_BATCH_SIZE) return flushChain;
-        if (pendingInserts.length === 0) return flushChain;
-
-        const batch = pendingInserts;
-        pendingInserts = [];
-
-        flushChain = flushChain.then(async () => {
-          try {
-            const inserted = await bulkCreateBookmarks(
-              batch.map((b) => b.input),
-              { userId, tagIdMap }
-            );
-            inserted.forEach((row, idx) => {
-              const item = batch[idx];
-              if (item) existingMap.set(item.canonicalKey, row.id);
-            });
-            added += inserted.length;
-          } catch {
-            // Fallback to individual inserts so one bad row doesn't drop the whole batch
-            for (const item of batch) {
-              try {
-                const inserted = await bulkCreateBookmarks([item.input], {
-                  userId,
-                  tagIdMap,
-                });
-                if (inserted[0]) {
-                  existingMap.set(item.canonicalKey, inserted[0].id);
-                  added += 1;
-                } else {
-                  failed += 1;
-                }
-              } catch {
-                failed += 1;
-              }
-            }
-          }
-          processed += batch.length;
-          updateProgress();
-        });
-
-        return flushChain;
-      };
-
-      let cursor = 0;
-      const workerCount = Math.min(EXTRACT_CONCURRENCY, tasks.length);
+      let batchCursor = 0;
+      const workerCount = Math.min(EXTRACT_BATCH_CONCURRENCY, batches.length);
 
       const workers = Array.from({ length: workerCount }, async () => {
         while (true) {
           if (cancelRef.current) break;
-          const idx = cursor;
-          cursor += 1;
-          if (idx >= tasks.length) break;
+          const bIdx = batchCursor;
+          batchCursor += 1;
+          if (bIdx >= batches.length) break;
 
-          const task = tasks[idx];
-          try {
-            const meta = await extractUrlMetadata(task.url, {
-              timeoutMs: EXTRACT_TIMEOUT_MS,
-            });
-            if (cancelRef.current) break;
+          const batchTasks = batches[bIdx];
+          const metas = await extractUrlMetadataBatch(
+            batchTasks.map((t) => t.url),
+            { timeoutMs: EXTRACT_TIMEOUT_MS }
+          );
 
-            const autoTags =
-              meta.sourceType === "THREADS"
-                ? ["Threads"]
-                : meta.sourceType === "X"
-                  ? ["X"]
-                  : [];
-            const mergedTags = Array.from(new Set([...autoTags, ...commonTags]));
+          if (cancelRef.current) break;
+
+          const toInsert: { task: ImportTask; input: CreateBookmarkInput }[] = [];
+          const toRefresh: { task: ImportTask; meta: (typeof metas)[number] }[] = [];
+
+          batchTasks.forEach((task, idx) => {
+            const meta = metas[idx];
+            if (!meta) {
+              failed += 1;
+              processed += 1;
+              return;
+            }
 
             if (task.existingId && duplicateMode === "refresh") {
-              await refreshBookmarkMetadata(task.existingId, {
-                title: meta.title,
-                description: meta.description,
-                archivedContent: meta.archivedContent,
-                authorName: meta.authorName,
-                authorHandle: meta.authorHandle,
-                thumbnailUrl: meta.thumbnailUrl,
-              });
-              refreshed += 1;
-              processed += 1;
-              updateProgress();
+              toRefresh.push({ task, meta });
             } else {
-              pendingInserts.push({
-                canonicalKey: task.canonicalKey,
+              const autoTags =
+                meta.sourceType === "THREADS"
+                  ? ["Threads"]
+                  : meta.sourceType === "X"
+                    ? ["X"]
+                    : [];
+              const mergedTags = Array.from(new Set([...autoTags, ...commonTags]));
+              toInsert.push({
+                task,
                 input: {
                   url: meta.url,
                   title: meta.title,
@@ -428,21 +383,68 @@ export function BulkImportModal({
                   tags: mergedTags,
                 },
               });
+            }
+          });
 
-              if (pendingInserts.length >= DB_BATCH_SIZE) {
-                void flushPendingInserts(false);
+          if (toInsert.length > 0) {
+            try {
+              const inserted = await bulkCreateBookmarks(
+                toInsert.map((item) => item.input),
+                { userId, tagIdMap }
+              );
+              inserted.forEach((row, idx) => {
+                const t = toInsert[idx]?.task;
+                if (t) existingMap.set(t.canonicalKey, row.id);
+              });
+              added += inserted.length;
+            } catch {
+              // Fallback to individual inserts so one bad row doesn't drop the batch
+              for (const item of toInsert) {
+                try {
+                  const inserted = await bulkCreateBookmarks([item.input], {
+                    userId,
+                    tagIdMap,
+                  });
+                  if (inserted[0]) {
+                    existingMap.set(item.task.canonicalKey, inserted[0].id);
+                    added += 1;
+                  } else {
+                    failed += 1;
+                  }
+                } catch {
+                  failed += 1;
+                }
               }
             }
-          } catch {
-            failed += 1;
-            processed += 1;
-            updateProgress();
+            processed += toInsert.length;
           }
+
+          if (toRefresh.length > 0) {
+            await Promise.all(
+              toRefresh.map(async ({ task, meta }) => {
+                try {
+                  await refreshBookmarkMetadata(task.existingId!, {
+                    title: meta.title,
+                    description: meta.description,
+                    archivedContent: meta.archivedContent,
+                    authorName: meta.authorName,
+                    authorHandle: meta.authorHandle,
+                    thumbnailUrl: meta.thumbnailUrl,
+                  });
+                  refreshed += 1;
+                } catch {
+                  failed += 1;
+                }
+              })
+            );
+            processed += toRefresh.length;
+          }
+
+          updateProgress();
         }
       });
 
       await Promise.all(workers);
-      await flushPendingInserts(true);
     }
 
     setRunning(false);

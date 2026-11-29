@@ -212,6 +212,68 @@ export async function extractUrlMetadata(
   return normalizedCheck;
 }
 
+export async function extractUrlMetadataBatch(
+  rawUrls: string[],
+  options?: { timeoutMs?: number }
+): Promise<ExtractedMetadata[]> {
+  if (rawUrls.length === 0) return [];
+
+  const fallbacks = rawUrls.map((raw) => {
+    try {
+      return parseUrlFallback(raw, true);
+    } catch {
+      return {
+        url: raw.trim(),
+        title: raw.trim(),
+        description: null,
+        archivedContent: null,
+        thumbnailUrl: null,
+        faviconUrl: null,
+        siteName: null,
+        sourceType: "WEB" as SourceType,
+        authorName: null,
+        authorHandle: null,
+        authorAvatar: null,
+        extractionWarning: "올바르지 않은 URL 형식입니다.",
+      };
+    }
+  });
+
+  try {
+    const supabase = getSupabaseClient();
+    const timeoutMs = options?.timeoutMs ?? 4000;
+    const invokePromise = supabase.functions.invoke<{
+      results?: ExtractedMetadata[];
+    }>("extract-url", {
+      body: {
+        urls: fallbacks.map((f) => f.url),
+        timeoutMs,
+      },
+    });
+
+    const clientTimeoutMs = timeoutMs + 5000;
+    const timeoutPromise = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), clientTimeoutMs);
+    });
+
+    const result = await Promise.race([invokePromise, timeoutPromise]);
+    if (
+      result &&
+      !result.error &&
+      Array.isArray(result.data?.results) &&
+      result.data.results.length === rawUrls.length
+    ) {
+      return result.data.results.map((item, idx) =>
+        item && item.url ? item : fallbacks[idx]
+      );
+    }
+  } catch {
+    // Fall back to client-side URL parsing for this batch
+  }
+
+  return fallbacks;
+}
+
 export interface ListBookmarksFilters {
   q?: string;
   status?: BookmarkStatus;
