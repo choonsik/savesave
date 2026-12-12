@@ -35,11 +35,18 @@ export default function LoginPage() {
           { redirectTo: resetUrl }
         );
         if (resetError) {
-          setError(resetError.message);
+          const msg = resetError.message.toLowerCase();
+          if (msg.includes("rate limit")) {
+            setError(
+              "Supabase 무료 이메일 발송 한도(시간당 2회)를 초과했습니다. 잠시 후 다시 시도해 주세요."
+            );
+          } else {
+            setError(resetError.message);
+          }
           return;
         }
         setNotice(
-          "비밀번호 재설정 메일을 보냈습니다. 메일의 링크를 클릭해 새 비밀번호를 설정해 주세요."
+          "비밀번호 재설정 메일을 보냈습니다. 메일함(스팸함 포함)의 링크를 클릭해 새 비밀번호를 설정해 주세요."
         );
       } else if (mode === "signin") {
         const { error: signInError } = await supabase.auth.signInWithPassword({
