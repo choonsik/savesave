@@ -208,6 +208,7 @@ export function ArchiveWorkspace() {
     patch: Partial<{
       title: string;
       archivedContent: string | null;
+      thumbnailUrl: string | null;
       memo: string | null;
       status: "UNREAD" | "READ";
       isFavorite: boolean;

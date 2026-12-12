@@ -16,8 +16,10 @@ import {
   FileText,
   Pencil,
   Save,
+  RefreshCw,
 } from "lucide-react";
 import type { BookmarkItem, CollectionItem } from "@/lib/types";
+import { extractUrlMetadata } from "@/lib/api";
 import { SourceBadge } from "./SourceBadge";
 
 interface BookmarkDetailDrawerProps {
@@ -29,6 +31,7 @@ interface BookmarkDetailDrawerProps {
     patch: Partial<{
       title: string;
       archivedContent: string | null;
+      thumbnailUrl: string | null;
       memo: string | null;
       status: "UNREAD" | "READ";
       isFavorite: boolean;
@@ -59,6 +62,8 @@ export function BookmarkDetailDrawer({
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+  const [refreshingMeta, setRefreshingMeta] = useState(false);
 
   useEffect(() => {
     if (bookmark) {
@@ -70,6 +75,7 @@ export function BookmarkDetailDrawer({
       setTagInput("");
       setEditingContent(false);
       setConfirmDelete(false);
+      setImgFailed(false);
     }
   }, [bookmark]);
 
@@ -133,6 +139,25 @@ export function BookmarkDetailDrawer({
     const nextTags = tags.filter((t) => t !== name);
     setTags(nextTags);
     await onUpdate(bookmark.id, { tags: nextTags });
+  };
+
+  const handleRefreshMetadata = async () => {
+    if (refreshingMeta) return;
+    setRefreshingMeta(true);
+    try {
+      const meta = await extractUrlMetadata(bookmark.url);
+      await onUpdate(bookmark.id, {
+        thumbnailUrl: meta.thumbnailUrl,
+        ...(meta.archivedContent ? { archivedContent: meta.archivedContent } : {}),
+        ...(meta.authorHandle ? { authorHandle: meta.authorHandle } : {}),
+      });
+      setImgFailed(false);
+      onNotify("이미지와 본문을 새로고침해 영구 저장했습니다.");
+    } catch {
+      onNotify("원본에서 이미지를 다시 불러오지 못했습니다.");
+    } finally {
+      setRefreshingMeta(false);
+    }
   };
 
   const hasUnsavedText =
@@ -270,14 +295,32 @@ export function BookmarkDetailDrawer({
           </div>
 
           {/* Thumbnail */}
-          {bookmark.thumbnailUrl && (
+          {bookmark.thumbnailUrl && !imgFailed && (
             <div className="overflow-hidden rounded-xl border border-[#E4E7EC] bg-slate-50">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={bookmark.thumbnailUrl}
                 alt=""
                 className="max-h-64 w-full object-cover"
+                onError={() => setImgFailed(true)}
               />
+            </div>
+          )}
+
+          {bookmark.thumbnailUrl && imgFailed && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
+              <span>외부 이미지 링크가 만료되어 표시할 수 없습니다.</span>
+              <button
+                type="button"
+                onClick={handleRefreshMetadata}
+                disabled={refreshingMeta}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-amber-300 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100/70 disabled:opacity-50 shrink-0"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${refreshingMeta ? "animate-spin" : ""}`}
+                />
+                {refreshingMeta ? "복구 중..." : "이미지 복구"}
+              </button>
             </div>
           )}
 

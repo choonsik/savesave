@@ -490,6 +490,7 @@ export async function updateBookmark(
     title: string;
     description: string | null;
     archivedContent: string | null;
+    thumbnailUrl: string | null;
     memo: string | null;
     status: BookmarkStatus;
     isFavorite: boolean;
@@ -510,6 +511,9 @@ export async function updateBookmark(
   }
   if (patch.archivedContent !== undefined) {
     updateData.archived_content = patch.archivedContent?.trim() || null;
+  }
+  if (patch.thumbnailUrl !== undefined) {
+    updateData.thumbnail_url = patch.thumbnailUrl || null;
   }
   if (patch.memo !== undefined) {
     updateData.memo = patch.memo?.trim() || null;

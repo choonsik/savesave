@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import {
   Star,
   CheckCircle2,
@@ -53,12 +54,19 @@ export function BookmarkCard({
   onToggleStatus,
   onClickTag,
 }: BookmarkCardProps) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [bookmark.thumbnailUrl]);
+
   const isSns =
     bookmark.sourceType === "THREADS" ||
     bookmark.sourceType === "X" ||
     bookmark.sourceType === "INSTAGRAM";
   const isRead = bookmark.status === "READ";
   const bodyPreview = bookmark.archivedContent || bookmark.description;
+  const showThumbnail = Boolean(bookmark.thumbnailUrl && !imgFailed);
 
   if (viewMode === "list") {
     return (
@@ -199,14 +207,15 @@ export function BookmarkCard({
     >
       <div>
         {/* Web/YouTube thumbnail header (only when thumbnail exists) */}
-        {!isSns && bookmark.thumbnailUrl && (
+        {!isSns && showThumbnail && (
           <div className="aspect-[16/9] w-full overflow-hidden border-b border-[#E4E7EC] bg-slate-100">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={bookmark.thumbnailUrl}
+              src={bookmark.thumbnailUrl!}
               alt=""
               className="h-full w-full object-cover"
               loading="lazy"
+              onError={() => setImgFailed(true)}
             />
           </div>
         )}
@@ -305,14 +314,15 @@ export function BookmarkCard({
           )}
 
           {/* Optional inline SNS media thumbnail */}
-          {isSns && bookmark.thumbnailUrl && (
+          {isSns && showThumbnail && (
             <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50 max-h-44">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={bookmark.thumbnailUrl}
+                src={bookmark.thumbnailUrl!}
                 alt=""
                 className="h-full w-full object-cover"
                 loading="lazy"
+                onError={() => setImgFailed(true)}
               />
             </div>
           )}

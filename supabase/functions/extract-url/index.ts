@@ -417,15 +417,110 @@ async function extractWeb(url: string, sourceType: SourceType, timeoutMs: number
   };
 }
 
+const MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024; // 5MB
+
+function extFromContentType(contentType: string): string | null {
+  const mime = contentType.split(";")[0].trim().toLowerCase();
+  switch (mime) {
+    case "image/jpeg":
+    case "image/jpg":
+      return "jpg";
+    case "image/png":
+      return "png";
+    case "image/webp":
+      return "webp";
+    case "image/gif":
+      return "gif";
+    case "image/avif":
+      return "avif";
+    default:
+      return null;
+  }
+}
+
+async function mirrorThumbnailToStorage(imageUrl: string | null): Promise<string | null> {
+  if (!imageUrl) return null;
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceRoleKey) return imageUrl;
+
+  const publicPrefix = `${supabaseUrl}/storage/v1/object/public/thumbnails/`;
+  if (imageUrl.startsWith(publicPrefix)) return imageUrl;
+
+  try {
+    const parsed = new URL(imageUrl);
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      isPrivateOrBlockedHost(parsed.hostname)
+    ) {
+      return null;
+    }
+
+    const res = await fetchWithTimeout(
+      imageUrl,
+      { Accept: "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8" },
+      4500
+    );
+    if (!res.ok) return imageUrl;
+
+    const contentType = res.headers.get("content-type") || "";
+    const ext = extFromContentType(contentType);
+    if (!ext) return imageUrl;
+
+    const arrayBuffer = await res.arrayBuffer();
+    if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > MAX_THUMBNAIL_BYTES) {
+      return imageUrl;
+    }
+
+    const hashBuf = await crypto.subtle.digest("SHA-256", arrayBuffer);
+    const hashHex = Array.from(new Uint8Array(hashBuf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("")
+      .slice(0, 32);
+    const objectName = `${hashHex}.${ext}`;
+
+    const uploadRes = await fetch(
+      `${supabaseUrl}/storage/v1/object/thumbnails/${objectName}`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${serviceRoleKey}`,
+          apikey: serviceRoleKey,
+          "Content-Type": contentType.split(";")[0].trim(),
+          "x-upsert": "true",
+          "Cache-Control": "31536000",
+        },
+        body: arrayBuffer,
+      }
+    );
+
+    if (!uploadRes.ok) {
+      return imageUrl;
+    }
+
+    return `${publicPrefix}${objectName}`;
+  } catch {
+    return imageUrl;
+  }
+}
+
 async function extractSingleUrl(rawUrl: string, timeoutMs: number) {
   const url = normalizeUrl(rawUrl);
   const sourceType = detectSourceType(url);
 
-  return sourceType === "THREADS"
-    ? await extractThreads(url, timeoutMs)
-    : sourceType === "X"
-      ? await extractTwitter(url, timeoutMs)
-      : await extractWeb(url, sourceType, timeoutMs);
+  const extracted =
+    sourceType === "THREADS"
+      ? await extractThreads(url, timeoutMs)
+      : sourceType === "X"
+        ? await extractTwitter(url, timeoutMs)
+        : await extractWeb(url, sourceType, timeoutMs);
+
+  if (extracted.thumbnailUrl) {
+    extracted.thumbnailUrl = await mirrorThumbnailToStorage(extracted.thumbnailUrl);
+  }
+
+  return extracted;
 }
 
 Deno.serve(async (req) => {
