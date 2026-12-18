@@ -15,6 +15,7 @@ interface BookmarkCardProps {
   bookmark: BookmarkItem;
   viewMode: "grid" | "list";
   isSelected: boolean;
+  readOnly?: boolean;
   onSelect: (bookmark: BookmarkItem) => void;
   onToggleFavorite: (bookmark: BookmarkItem) => void;
   onToggleStatus: (bookmark: BookmarkItem) => void;
@@ -49,6 +50,7 @@ export function BookmarkCard({
   bookmark,
   viewMode,
   isSelected,
+  readOnly = false,
   onSelect,
   onToggleFavorite,
   onToggleStatus,
@@ -78,26 +80,28 @@ export function BookmarkCard({
             : "border-[#E4E7EC] hover:border-slate-300"
         } ${isRead ? "bg-slate-50/60" : ""}`}
       >
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleStatus(bookmark);
-          }}
-          className={`mt-0.5 shrink-0 transition-colors ${
-            isRead
-              ? "text-emerald-600 hover:text-emerald-700"
-              : "text-slate-300 hover:text-blue-600"
-          }`}
-          title={isRead ? "읽지 않음으로 표시" : "읽음으로 표시"}
-          aria-label={isRead ? "읽지 않음으로 표시" : "읽음으로 표시"}
-        >
-          {isRead ? (
-            <CheckCircle2 className="h-4 w-4" />
-          ) : (
-            <Circle className="h-4 w-4" />
-          )}
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleStatus(bookmark);
+            }}
+            className={`mt-0.5 shrink-0 transition-colors ${
+              isRead
+                ? "text-emerald-600 hover:text-emerald-700"
+                : "text-slate-300 hover:text-blue-600"
+            }`}
+            title={isRead ? "읽지 않음으로 표시" : "읽음으로 표시"}
+            aria-label={isRead ? "읽지 않음으로 표시" : "읽음으로 표시"}
+          >
+            {isRead ? (
+              <CheckCircle2 className="h-4 w-4" />
+            ) : (
+              <Circle className="h-4 w-4" />
+            )}
+          </button>
+        )}
 
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
@@ -162,23 +166,34 @@ export function BookmarkCard({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleFavorite(bookmark);
-            }}
-            className={`rounded-md p-1.5 transition-colors ${
-              bookmark.isFavorite
-                ? "text-amber-500 hover:bg-amber-50"
-                : "text-slate-300 hover:bg-slate-100 hover:text-slate-500"
-            }`}
-            aria-label="즐겨찾기 토글"
-          >
-            <Star
-              className={`h-4 w-4 ${bookmark.isFavorite ? "fill-current" : ""}`}
-            />
-          </button>
+          {readOnly ? (
+            bookmark.isFavorite && (
+              <span
+                className="rounded-md p-1.5 text-amber-500"
+                title="즐겨찾기"
+              >
+                <Star className="h-4 w-4 fill-current" />
+              </span>
+            )
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFavorite(bookmark);
+              }}
+              className={`rounded-md p-1.5 transition-colors ${
+                bookmark.isFavorite
+                  ? "text-amber-500 hover:bg-amber-50"
+                  : "text-slate-300 hover:bg-slate-100 hover:text-slate-500"
+              }`}
+              aria-label="즐겨찾기 토글"
+            >
+              <Star
+                className={`h-4 w-4 ${bookmark.isFavorite ? "fill-current" : ""}`}
+              />
+            </button>
+          )}
           <a
             href={bookmark.url}
             target="_blank"
@@ -237,46 +252,59 @@ export function BookmarkCard({
             </div>
 
             <div className="flex items-center gap-0.5 shrink-0">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleFavorite(bookmark);
-                }}
-                className={`rounded-md p-1 transition-colors ${
-                  bookmark.isFavorite
-                    ? "text-amber-500 hover:bg-amber-50"
-                    : "text-slate-300 hover:bg-slate-100 hover:text-slate-600"
-                }`}
-                title="즐겨찾기"
-                aria-label="즐겨찾기"
-              >
-                <Star
-                  className={`h-3.5 w-3.5 ${
-                    bookmark.isFavorite ? "fill-current" : ""
-                  }`}
-                />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleStatus(bookmark);
-                }}
-                className={`rounded-md p-1 transition-colors ${
-                  isRead
-                    ? "text-emerald-600 hover:bg-emerald-50"
-                    : "text-slate-300 hover:bg-slate-100 hover:text-blue-600"
-                }`}
-                title={isRead ? "읽지 않음으로 표시" : "읽음으로 표시"}
-                aria-label={isRead ? "읽지 않음으로 표시" : "읽음으로 표시"}
-              >
-                {isRead ? (
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                ) : (
-                  <Circle className="h-3.5 w-3.5" />
-                )}
-              </button>
+              {readOnly ? (
+                bookmark.isFavorite && (
+                  <span
+                    className="rounded-md p-1 text-amber-500"
+                    title="즐겨찾기"
+                  >
+                    <Star className="h-3.5 w-3.5 fill-current" />
+                  </span>
+                )
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleFavorite(bookmark);
+                    }}
+                    className={`rounded-md p-1 transition-colors ${
+                      bookmark.isFavorite
+                        ? "text-amber-500 hover:bg-amber-50"
+                        : "text-slate-300 hover:bg-slate-100 hover:text-slate-600"
+                    }`}
+                    title="즐겨찾기"
+                    aria-label="즐겨찾기"
+                  >
+                    <Star
+                      className={`h-3.5 w-3.5 ${
+                        bookmark.isFavorite ? "fill-current" : ""
+                      }`}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleStatus(bookmark);
+                    }}
+                    className={`rounded-md p-1 transition-colors ${
+                      isRead
+                        ? "text-emerald-600 hover:bg-emerald-50"
+                        : "text-slate-300 hover:bg-slate-100 hover:text-blue-600"
+                    }`}
+                    title={isRead ? "읽지 않음으로 표시" : "읽음으로 표시"}
+                    aria-label={isRead ? "읽지 않음으로 표시" : "읽음으로 표시"}
+                  >
+                    {isRead ? (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <Circle className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </>
+              )}
               <a
                 href={bookmark.url}
                 target="_blank"

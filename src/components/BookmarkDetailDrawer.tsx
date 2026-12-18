@@ -25,6 +25,7 @@ import { SourceBadge } from "./SourceBadge";
 interface BookmarkDetailDrawerProps {
   bookmark: BookmarkItem | null;
   collections: CollectionItem[];
+  readOnly?: boolean;
   onClose: () => void;
   onUpdate: (
     id: string,
@@ -47,6 +48,7 @@ interface BookmarkDetailDrawerProps {
 export function BookmarkDetailDrawer({
   bookmark,
   collections,
+  readOnly = false,
   onClose,
   onUpdate,
   onDelete,
@@ -188,45 +190,56 @@ export function BookmarkDetailDrawer({
           </div>
 
           <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() =>
-                onUpdate(bookmark.id, { isFavorite: !bookmark.isFavorite })
-              }
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                bookmark.isFavorite
-                  ? "bg-amber-50 text-amber-700"
-                  : "text-slate-600 hover:bg-slate-100"
-              }`}
-            >
-              <Star
-                className={`h-3.5 w-3.5 ${
-                  bookmark.isFavorite ? "fill-amber-500 text-amber-500" : ""
-                }`}
-              />
-              즐겨찾기
-            </button>
+            {!readOnly ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdate(bookmark.id, { isFavorite: !bookmark.isFavorite })
+                  }
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    bookmark.isFavorite
+                      ? "bg-amber-50 text-amber-700"
+                      : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  <Star
+                    className={`h-3.5 w-3.5 ${
+                      bookmark.isFavorite ? "fill-amber-500 text-amber-500" : ""
+                    }`}
+                  />
+                  즐겨찾기
+                </button>
 
-            <button
-              type="button"
-              onClick={() =>
-                onUpdate(bookmark.id, {
-                  status: isRead ? "UNREAD" : "READ",
-                })
-              }
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                isRead
-                  ? "bg-emerald-50 text-emerald-700"
-                  : "text-slate-600 hover:bg-slate-100"
-              }`}
-            >
-              {isRead ? (
-                <CheckCircle2 className="h-3.5 w-3.5" />
-              ) : (
-                <Circle className="h-3.5 w-3.5" />
-              )}
-              {isRead ? "읽음 완료" : "읽음 표시"}
-            </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdate(bookmark.id, {
+                      status: isRead ? "UNREAD" : "READ",
+                    })
+                  }
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    isRead
+                      ? "bg-emerald-50 text-emerald-700"
+                      : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  {isRead ? (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <Circle className="h-3.5 w-3.5" />
+                  )}
+                  {isRead ? "읽음 완료" : "읽음 표시"}
+                </button>
+              </>
+            ) : (
+              bookmark.isFavorite && (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-700">
+                  <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-500" />
+                  즐겨찾기
+                </span>
+              )
+            )}
 
             <button
               type="button"
@@ -310,17 +323,19 @@ export function BookmarkDetailDrawer({
           {bookmark.thumbnailUrl && imgFailed && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
               <span>외부 이미지 링크가 만료되어 표시할 수 없습니다.</span>
-              <button
-                type="button"
-                onClick={handleRefreshMetadata}
-                disabled={refreshingMeta}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-amber-300 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100/70 disabled:opacity-50 shrink-0"
-              >
-                <RefreshCw
-                  className={`h-3 w-3 ${refreshingMeta ? "animate-spin" : ""}`}
-                />
-                {refreshingMeta ? "복구 중..." : "이미지 복구"}
-              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={handleRefreshMetadata}
+                  disabled={refreshingMeta}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-amber-300 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100/70 disabled:opacity-50 shrink-0"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${refreshingMeta ? "animate-spin" : ""}`}
+                  />
+                  {refreshingMeta ? "복구 중..." : "이미지 복구"}
+                </button>
+              )}
             </div>
           )}
 
@@ -331,17 +346,19 @@ export function BookmarkDetailDrawer({
                 <FileText className="h-3.5 w-3.5 text-slate-400" />
                 아카이빙된 본문
               </span>
-              <button
-                type="button"
-                onClick={() => setEditingContent((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-              >
-                <Pencil className="h-3 w-3" />
-                {editingContent ? "읽기 모드" : "제목·본문 편집"}
-              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={() => setEditingContent((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                >
+                  <Pencil className="h-3 w-3" />
+                  {editingContent ? "읽기 모드" : "제목·본문 편집"}
+                </button>
+              )}
             </div>
 
-            {editingContent ? (
+            {!readOnly && editingContent ? (
               <textarea
                 value={archivedContent}
                 onChange={(e) => setArchivedContent(e.target.value)}
@@ -352,6 +369,10 @@ export function BookmarkDetailDrawer({
             ) : archivedContent ? (
               <div className="rounded-xl border border-[#E4E7EC] bg-[#FAFBFD] p-4 text-sm leading-7 text-slate-700 whitespace-pre-line">
                 {archivedContent}
+              </div>
+            ) : readOnly ? (
+              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-4 py-5 text-center text-xs text-slate-400">
+                아카이빙된 본문이 없습니다.
               </div>
             ) : (
               <button
@@ -365,20 +386,34 @@ export function BookmarkDetailDrawer({
           </div>
 
           {/* Personal Memo */}
-          <div className="space-y-2">
-            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-              <StickyNote className="h-3.5 w-3.5 text-amber-500" />내 메모
-            </label>
-            <textarea
-              value={memo}
-              onChange={(e) => setMemo(e.target.value)}
-              rows={4}
-              placeholder="이 링크에서 얻은 인사이트, 나중에 적용할 아이디어 등을 자유롭게 기록하세요."
-              className="w-full rounded-xl border border-amber-200/80 bg-amber-50/40 p-3.5 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-amber-400 focus:bg-white focus:outline-none resize-y"
-            />
-          </div>
+          {readOnly ? (
+            memo && (
+              <div className="space-y-2">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <StickyNote className="h-3.5 w-3.5 text-amber-500" />
+                  메모
+                </div>
+                <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-3.5 text-sm leading-relaxed text-slate-800 whitespace-pre-line">
+                  {memo}
+                </div>
+              </div>
+            )
+          ) : (
+            <div className="space-y-2">
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <StickyNote className="h-3.5 w-3.5 text-amber-500" />내 메모
+              </label>
+              <textarea
+                value={memo}
+                onChange={(e) => setMemo(e.target.value)}
+                rows={4}
+                placeholder="이 링크에서 얻은 인사이트, 나중에 적용할 아이디어 등을 자유롭게 기록하세요."
+                className="w-full rounded-xl border border-amber-200/80 bg-amber-50/40 p-3.5 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-amber-400 focus:bg-white focus:outline-none resize-y"
+              />
+            </div>
+          )}
 
-          {hasUnsavedText && (
+          {!readOnly && hasUnsavedText && (
             <div className="flex justify-end">
               <button
                 type="button"
@@ -399,18 +434,34 @@ export function BookmarkDetailDrawer({
                 <Folder className="h-3.5 w-3.5 text-slate-400" />
                 컬렉션
               </label>
-              <select
-                value={collectionId}
-                onChange={(e) => handleCollectionChange(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-blue-500 focus:outline-none"
-              >
-                <option value="">미분류</option>
-                {collections.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              {readOnly ? (
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700">
+                  {bookmark.collection ? (
+                    <>
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: bookmark.collection.color }}
+                      />
+                      {bookmark.collection.name}
+                    </>
+                  ) : (
+                    <span className="text-slate-400">미분류</span>
+                  )}
+                </div>
+              ) : (
+                <select
+                  value={collectionId}
+                  onChange={(e) => handleCollectionChange(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="">미분류</option>
+                  {collections.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div>
@@ -418,37 +469,54 @@ export function BookmarkDetailDrawer({
                 <Tag className="h-3.5 w-3.5 text-slate-400" />
                 태그
               </label>
-              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 focus-within:border-blue-500">
-                {tags.map((t) => (
-                  <span
-                    key={t}
-                    className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700"
-                  >
-                    #{t}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveTag(t)}
-                      className="hover:text-blue-900"
-                      aria-label={`${t} 태그 삭제`}
+              {readOnly ? (
+                tags.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {tags.map((t) => (
+                      <span
+                        key={t}
+                        className="inline-flex items-center rounded-md bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700"
+                      >
+                        #{t}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400">등록된 태그가 없습니다.</p>
+                )
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 focus-within:border-blue-500">
+                  {tags.map((t) => (
+                    <span
+                      key={t}
+                      className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700"
                     >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
-                <input
-                  type="text"
-                  value={tagInput}
-                  onChange={(e) => setTagInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === ",") {
-                      e.preventDefault();
-                      handleAddTag(tagInput);
-                    }
-                  }}
-                  placeholder="태그 입력 후 Enter..."
-                  className="flex-1 min-w-[110px] bg-transparent text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none"
-                />
-              </div>
+                      #{t}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveTag(t)}
+                        className="hover:text-blue-900"
+                        aria-label={`${t} 태그 삭제`}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                  <input
+                    type="text"
+                    value={tagInput}
+                    onChange={(e) => setTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === ",") {
+                        e.preventDefault();
+                        handleAddTag(tagInput);
+                      }
+                    }}
+                    placeholder="태그 입력 후 Enter..."
+                    className="flex-1 min-w-[110px] bg-transparent text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none"
+                  />
+                </div>
+              )}
             </div>
           </div>
 
@@ -466,40 +534,42 @@ export function BookmarkDetailDrawer({
         </div>
 
         {/* Bottom danger zone */}
-        <div className="flex items-center justify-between border-t border-[#E4E7EC] bg-[#FAFBFD] px-5 py-3">
-          {confirmDelete ? (
-            <div className="flex w-full items-center justify-between gap-2">
-              <span className="text-xs font-medium text-red-600">
-                이 아카이브 항목을 정말 삭제할까요?
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(false)}
-                  className="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-200/70"
-                >
-                  취소
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDelete(bookmark.id)}
-                  className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
-                >
-                  삭제 확인
-                </button>
+        {!readOnly && (
+          <div className="flex items-center justify-between border-t border-[#E4E7EC] bg-[#FAFBFD] px-5 py-3">
+            {confirmDelete ? (
+              <div className="flex w-full items-center justify-between gap-2">
+                <span className="text-xs font-medium text-red-600">
+                  이 아카이브 항목을 정말 삭제할까요?
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="rounded-lg px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-200/70"
+                  >
+                    취소
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDelete(bookmark.id)}
+                    className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+                  >
+                    삭제 확인
+                  </button>
+                </div>
               </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-red-50 hover:text-red-600 transition-colors"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              항목 삭제
-            </button>
-          )}
-        </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-red-50 hover:text-red-600 transition-colors"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                항목 삭제
+              </button>
+            )}
+          </div>
+        )}
       </aside>
     </div>
   );

@@ -21,6 +21,7 @@ import {
   Bookmark as BookmarkIcon,
   SlidersHorizontal,
   Upload,
+  LogIn,
 } from "lucide-react";
 import type {
   BookmarkItem,
@@ -47,6 +48,7 @@ const SOURCE_FILTERS: { value: "ALL" | SourceType; label: string }[] = [
 export function ArchiveWorkspace() {
   const router = useRouter();
   const [authReady, setAuthReady] = useState(false);
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
   const [collections, setCollections] = useState<CollectionItem[]>([]);
@@ -117,23 +119,18 @@ export function ArchiveWorkspace() {
 
     const supabase = getSupabaseClient();
     supabase.auth.getUser().then(({ data }) => {
-      if (!data.user) {
-        router.replace("/login");
-        return;
-      }
-      setUserEmail(data.user.email ?? null);
+      setIsLoggedIn(Boolean(data.user));
+      setUserEmail(data.user?.email ?? null);
       setAuthReady(true);
     });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session?.user) {
-        router.replace("/login");
-      } else {
-        setUserEmail(session.user.email ?? null);
-        setAuthReady(true);
-      }
+      setIsLoggedIn(Boolean(session?.user));
+      setUserEmail(session?.user?.email ?? null);
+      setSelectedBookmark(null);
+      setAuthReady(true);
     });
 
     return () => subscription.unsubscribe();
@@ -143,8 +140,9 @@ export function ArchiveWorkspace() {
     try {
       const supabase = getSupabaseClient();
       await supabase.auth.signOut();
-    } finally {
-      router.replace("/login");
+      showToast("로그아웃했습니다.");
+    } catch {
+      showToast("로그아웃 중 오류가 발생했습니다.");
     }
   };
 
@@ -196,12 +194,14 @@ export function ArchiveWorkspace() {
   }, [fetchBookmarks, fetchMeta]);
 
   useEffect(() => {
+    void userEmail;
     fetchMeta();
-  }, [fetchMeta]);
+  }, [fetchMeta, userEmail]);
 
   useEffect(() => {
+    void userEmail;
     fetchBookmarks();
-  }, [fetchBookmarks]);
+  }, [fetchBookmarks, userEmail]);
 
   const handleUpdateBookmark = async (
     id: string,
@@ -217,6 +217,7 @@ export function ArchiveWorkspace() {
       authorHandle: string | null;
     }>
   ): Promise<BookmarkItem | null> => {
+    if (!isLoggedIn) return null;
     try {
       const updated = await apiUpdateBookmark(id, patch);
       setSelectedBookmark((prev) => (prev?.id === id ? updated : prev));
@@ -229,12 +230,14 @@ export function ArchiveWorkspace() {
   };
 
   const handleToggleFavorite = async (bookmark: BookmarkItem) => {
+    if (!isLoggedIn) return;
     await handleUpdateBookmark(bookmark.id, {
       isFavorite: !bookmark.isFavorite,
     });
   };
 
   const handleToggleStatus = async (bookmark: BookmarkItem) => {
+    if (!isLoggedIn) return;
     const nextStatus = bookmark.status === "READ" ? "UNREAD" : "READ";
     await handleUpdateBookmark(bookmark.id, { status: nextStatus });
     showToast(
@@ -243,6 +246,7 @@ export function ArchiveWorkspace() {
   };
 
   const handleDeleteBookmark = async (id: string) => {
+    if (!isLoggedIn) return;
     try {
       await apiDeleteBookmark(id);
       setSelectedBookmark(null);
@@ -254,6 +258,7 @@ export function ArchiveWorkspace() {
   };
 
   const handleCreateCollection = async (name: string, color: string) => {
+    if (!isLoggedIn) return;
     try {
       await apiCreateCollection(name, color);
       await fetchMeta();
@@ -264,6 +269,7 @@ export function ArchiveWorkspace() {
   };
 
   const handleDeleteCollection = async (id: string) => {
+    if (!isLoggedIn) return;
     try {
       await apiDeleteCollection(id);
       if (activeNav.type === "collection" && activeNav.id === id) {
@@ -319,8 +325,10 @@ export function ArchiveWorkspace() {
         onCreateCollection={handleCreateCollection}
         onDeleteCollection={handleDeleteCollection}
         userEmail={userEmail}
-        onOpenChangePassword={() => setChangePwOpen(true)}
-        onSignOut={handleSignOut}
+        readOnly={!isLoggedIn}
+        onSignIn={() => router.push("/login")}
+        onOpenChangePassword={isLoggedIn ? () => setChangePwOpen(true) : undefined}
+        onSignOut={isLoggedIn ? handleSignOut : undefined}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -347,9 +355,14 @@ export function ArchiveWorkspace() {
                 <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-xs font-medium text-slate-600 tabular-nums">
                   {bookmarks.length}
                 </span>
+                {!isLoggedIn && (
+                  <span className="hidden sm:inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 border border-blue-200/70">
+                    공개 아카이브
+                  </span>
+                )}
               </div>
 
-              {/* Search input + Bulk Import button */}
+              {/* Search input + Bulk Import or Login button */}
               <div className="flex items-center gap-2 w-full max-w-md justify-end">
                 <div className="relative flex-1 max-w-xs sm:max-w-sm">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -372,25 +385,38 @@ export function ArchiveWorkspace() {
                     </button>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setBulkImportOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E7EC] bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors shrink-0"
-                  title="여러 URL 또는 Threads JSON 일괄 가져오기"
-                >
-                  <Upload className="h-3.5 w-3.5 text-slate-500" />
-                  <span className="hidden sm:inline">일괄 가져오기</span>
-                </button>
+                {isLoggedIn ? (
+                  <button
+                    type="button"
+                    onClick={() => setBulkImportOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E7EC] bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors shrink-0"
+                    title="여러 URL 또는 Threads JSON 일괄 가져오기"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-slate-500" />
+                    <span className="hidden sm:inline">일괄 가져오기</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => router.push("/login")}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#111827] px-3 py-2 text-xs font-medium text-white hover:bg-slate-800 transition-colors shrink-0"
+                  >
+                    <LogIn className="h-3.5 w-3.5" />
+                    <span>로그인</span>
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Row 2: Quick Save URL Bar */}
-            <QuickSaveBar
-              collections={collections}
-              defaultCollectionId={defaultCollectionId}
-              onSaved={refreshAll}
-              onNotify={showToast}
-            />
+            {/* Row 2: Quick Save URL Bar (logged-in only) */}
+            {isLoggedIn && (
+              <QuickSaveBar
+                collections={collections}
+                defaultCollectionId={defaultCollectionId}
+                onSaved={refreshAll}
+                onNotify={showToast}
+              />
+            )}
 
             {/* Row 3: Source Filters, Sort, View Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -490,7 +516,9 @@ export function ArchiveWorkspace() {
               <p className="mt-1 max-w-sm text-xs leading-relaxed text-slate-500">
                 {debouncedQuery || sourceFilter !== "ALL"
                   ? "검색어 또는 필터 조건을 변경해 보세요."
-                  : "상단 입력창에 Threads, X 또는 웹 URL을 붙여넣어 첫 링크를 저장해 보세요."}
+                  : isLoggedIn
+                    ? "상단 입력창에 Threads, X 또는 웹 URL을 붙여넣어 첫 링크를 저장해 보세요."
+                    : "현재 조건에 해당하는 공개 아카이브 항목이 없습니다."}
               </p>
               {(debouncedQuery || sourceFilter !== "ALL") && (
                 <button
@@ -513,6 +541,7 @@ export function ArchiveWorkspace() {
                   bookmark={bookmark}
                   viewMode="grid"
                   isSelected={selectedBookmark?.id === bookmark.id}
+                  readOnly={!isLoggedIn}
                   onSelect={setSelectedBookmark}
                   onToggleFavorite={handleToggleFavorite}
                   onToggleStatus={handleToggleStatus}
@@ -530,6 +559,7 @@ export function ArchiveWorkspace() {
                   bookmark={bookmark}
                   viewMode="list"
                   isSelected={selectedBookmark?.id === bookmark.id}
+                  readOnly={!isLoggedIn}
                   onSelect={setSelectedBookmark}
                   onToggleFavorite={handleToggleFavorite}
                   onToggleStatus={handleToggleStatus}
@@ -547,6 +577,7 @@ export function ArchiveWorkspace() {
       <BookmarkDetailDrawer
         bookmark={selectedBookmark}
         collections={collections}
+        readOnly={!isLoggedIn}
         onClose={() => setSelectedBookmark(null)}
         onUpdate={handleUpdateBookmark}
         onDelete={handleDeleteBookmark}
@@ -554,20 +585,24 @@ export function ArchiveWorkspace() {
       />
 
       {/* Bulk Import Modal */}
-      <BulkImportModal
-        open={bulkImportOpen}
-        collections={collections}
-        defaultCollectionId={defaultCollectionId}
-        onClose={() => setBulkImportOpen(false)}
-        onCompleted={refreshAll}
-      />
+      {isLoggedIn && (
+        <BulkImportModal
+          open={bulkImportOpen}
+          collections={collections}
+          defaultCollectionId={defaultCollectionId}
+          onClose={() => setBulkImportOpen(false)}
+          onCompleted={refreshAll}
+        />
+      )}
 
       {/* Change Password Modal */}
-      <ChangePasswordModal
-        open={changePwOpen}
-        onClose={() => setChangePwOpen(false)}
-        onSuccess={() => showToast("비밀번호를 변경했습니다.")}
-      />
+      {isLoggedIn && (
+        <ChangePasswordModal
+          open={changePwOpen}
+          onClose={() => setChangePwOpen(false)}
+          onSuccess={() => showToast("비밀번호를 변경했습니다.")}
+        />
+      )}
 
       {/* Toast */}
       {toast && (

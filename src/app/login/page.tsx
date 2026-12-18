@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bookmark, Loader2, Mail, Lock, AlertCircle, CheckCircle2 } from "lucide-react";
+import { Bookmark, Loader2, Mail, Lock, AlertCircle, CheckCircle2, ArrowLeft } from "lucide-react";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase/client";
 
 const supabaseConfigured = isSupabaseConfigured();
@@ -248,6 +249,16 @@ export default function LoginPage() {
               </button>
             )}
           </form>
+        </div>
+
+        <div className="text-center">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 transition-colors"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            공개 아카이브 둘러보기
+          </Link>
         </div>
       </div>
     </div>

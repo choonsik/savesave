@@ -12,6 +12,7 @@ import {
   Inbox,
   X,
   LogOut,
+  LogIn,
   KeyRound,
 } from "lucide-react";
 import type { CollectionItem, TagItem } from "@/lib/types";
@@ -39,6 +40,8 @@ interface SidebarProps {
   onCreateCollection: (name: string, color: string) => Promise<void>;
   onDeleteCollection: (id: string) => Promise<void>;
   userEmail?: string | null;
+  readOnly?: boolean;
+  onSignIn?: () => void;
   onOpenChangePassword?: () => void;
   onSignOut?: () => Promise<void>;
   mobileOpen?: boolean;
@@ -64,6 +67,8 @@ export function Sidebar({
   onCreateCollection,
   onDeleteCollection,
   userEmail,
+  readOnly = false,
+  onSignIn,
   onOpenChangePassword,
   onSignOut,
   mobileOpen = false,
@@ -199,18 +204,20 @@ export function Sidebar({
         <div>
           <div className="flex items-center justify-between px-2.5 mb-1.5">
             <span className="text-xs font-semibold text-slate-400">컬렉션</span>
-            <button
-              type="button"
-              onClick={() => setCreating((v) => !v)}
-              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
-              title="새 컬렉션 만들기"
-              aria-label="새 컬렉션 만들기"
-            >
-              <FolderPlus className="h-3.5 w-3.5" />
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => setCreating((v) => !v)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+                title="새 컬렉션 만들기"
+                aria-label="새 컬렉션 만들기"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
-          {creating && (
+          {!readOnly && creating && (
             <form
               onSubmit={handleCreate}
               className="mb-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2"
@@ -289,18 +296,20 @@ export function Sidebar({
                     <span className="text-xs tabular-nums text-slate-400">
                       {col._count?.bookmarks ?? 0}
                     </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteCollection(col.id);
-                      }}
-                      className="opacity-0 group-hover:opacity-100 rounded p-0.5 text-slate-400 hover:text-red-600 transition-opacity"
-                      title="컬렉션 삭제"
-                      aria-label={`${col.name} 삭제`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteCollection(col.id);
+                        }}
+                        className="opacity-0 group-hover:opacity-100 rounded p-0.5 text-slate-400 hover:text-red-600 transition-opacity"
+                        title="컬렉션 삭제"
+                        aria-label={`${col.name} 삭제`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -362,43 +371,59 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Footer: User account, Change password & Sign out */}
+      {/* Footer: User account, Change password & Sign out (or Public Archive & Sign in) */}
       <div className="border-t border-[#E4E7EC] px-3.5 py-3 space-y-2">
         <div className="min-w-0">
           <div className="truncate text-xs font-medium text-slate-700">
-            {userEmail || "Supabase 연동"}
+            {readOnly ? "choonsik@gmail.com" : userEmail || "Supabase 연동"}
           </div>
           <div className="text-[10px] text-slate-400">
-            / 단축키로 빠른 검색
+            {readOnly ? "공개 아카이브 · 읽기 전용" : "/ 단축키로 빠른 검색"}
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
-          {onOpenChangePassword && (
+        {readOnly ? (
+          onSignIn && (
             <button
               type="button"
               onClick={() => {
-                onOpenChangePassword();
+                onSignIn();
                 onCloseMobile?.();
               }}
-              className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
-              title="비밀번호 변경"
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-[#111827] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-slate-800 transition-colors"
             >
-              <KeyRound className="h-3 w-3" />
-              암호 변경
+              <LogIn className="h-3 w-3" />
+              로그인
             </button>
-          )}
-          {onSignOut && (
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
-              title="로그아웃"
-            >
-              <LogOut className="h-3 w-3" />
-              로그아웃
-            </button>
-          )}
-        </div>
+          )
+        ) : (
+          <div className="flex items-center gap-1.5">
+            {onOpenChangePassword && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenChangePassword();
+                  onCloseMobile?.();
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+                title="비밀번호 변경"
+              >
+                <KeyRound className="h-3 w-3" />
+                암호 변경
+              </button>
+            )}
+            {onSignOut && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+                title="로그아웃"
+              >
+                <LogOut className="h-3 w-3" />
+                로그아웃
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
