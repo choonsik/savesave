@@ -20,16 +20,38 @@ jobs:
             exit 1
           fi
 
-          HTTP_CODE=$(curl -sS -o /tmp/ping_response.txt -w "%{http_code}" \
-            "${SUPABASE_URL}/rest/v1/collections?select=id&limit=1" \
-            -H "apikey: ${SUPABASE_ANON_KEY}" \
-            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}")
+          MAX_ATTEMPTS=4
+          for ATTEMPT in $(seq 1 "$MAX_ATTEMPTS"); do
+            CURL_EXIT=0
+            HTTP_CODE=$(curl -sS --connect-timeout 10 --max-time 30 \
+              -o /tmp/ping_response.txt -w "%{http_code}" \
+              "${SUPABASE_URL}/rest/v1/collections?select=id&limit=1" \
+              -H "apikey: ${SUPABASE_ANON_KEY}" \
+              -H "Authorization: Bearer ${SUPABASE_ANON_KEY}") || CURL_EXIT=$?
 
-          echo "HTTP Status: ${HTTP_CODE}"
-          cat /tmp/ping_response.txt
-          echo ""
+            echo "Attempt ${ATTEMPT}/${MAX_ATTEMPTS} - HTTP Status: ${HTTP_CODE} (curl exit: ${CURL_EXIT})"
 
-          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
-            echo "Supabase keep-alive ping failed (HTTP ${HTTP_CODE})"
-            exit 1
-          fi
+            if [ "$CURL_EXIT" -eq 0 ] && [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+              cat /tmp/ping_response.txt
+              echo ""
+              exit 0
+            fi
+
+            head -c 500 /tmp/ping_response.txt || true
+            echo ""
+
+            # 4xx 오류(429 제외)는 설정/인증 문제이므로 즉시 실패 처리
+            if [ "$CURL_EXIT" -eq 0 ] && [ "$HTTP_CODE" -ge 400 ] && [ "$HTTP_CODE" -lt 500 ] && [ "$HTTP_CODE" -ne 429 ]; then
+              echo "Supabase keep-alive ping failed with non-retryable HTTP ${HTTP_CODE}"
+              exit 1
+            fi
+
+            if [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; then
+              WAIT_SEC=$((ATTEMPT * 10))
+              echo "Transient error detected. Retrying in ${WAIT_SEC}s..."
+              sleep "$WAIT_SEC"
+            fi
+          done
+
+          echo "Supabase keep-alive ping failed after ${MAX_ATTEMPTS} attempts (last HTTP ${HTTP_CODE})"
+          exit 1
